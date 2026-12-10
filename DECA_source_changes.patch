@@ -1,0 +1,106 @@
+diff --git a/decalib/datasets/detectors.py b/decalib/datasets/detectors.py
+index 631cd40..d39cb42 100755
+--- a/decalib/datasets/detectors.py
++++ b/decalib/datasets/detectors.py
+@@ -19,7 +19,7 @@ import torch
+ class FAN(object):
+     def __init__(self):
+         import face_alignment
+-        self.model = face_alignment.FaceAlignment(face_alignment.LandmarksType._2D, flip_input=False)
++        self.model = face_alignment.FaceAlignment(face_alignment.LandmarksType.TWO_D, flip_input=False, device='cpu')
+ 
+     def run(self, image):
+         '''
+diff --git a/decalib/utils/rasterizer/setup.py b/decalib/utils/rasterizer/setup.py
+index 8c559a1..60784bd 100755
+--- a/decalib/utils/rasterizer/setup.py
++++ b/decalib/utils/rasterizer/setup.py
+@@ -7,8 +7,8 @@ from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+ import os
+ 
+ # USE_NINJA = os.getenv('USE_NINJA') == '1'
+-os.environ["CC"] = "gcc-7"
+-os.environ["CXX"] = "gcc-7"
++os.environ["CC"] = "gcc"
++os.environ["CXX"] = "g++"
+ 
+ USE_NINJA = os.getenv('USE_NINJA') == '1'
+ 
+diff --git a/decalib/utils/rasterizer/standard_rasterize_cuda_kernel.cu b/decalib/utils/rasterizer/standard_rasterize_cuda_kernel.cu
+index f88432b..5d63fb2 100755
+--- a/decalib/utils/rasterizer/standard_rasterize_cuda_kernel.cu
++++ b/decalib/utils/rasterizer/standard_rasterize_cuda_kernel.cu
+@@ -241,7 +241,7 @@ std::vector<at::Tensor> forward_rasterize_cuda(
+     const int threads = 512;
+     const dim3 blocks_1 ((batch_size * ntri - 1) / threads +1);
+ 
+-    AT_DISPATCH_FLOATING_TYPES(face_vertices.type(), "forward_rasterize_cuda1", ([&] {
++    AT_DISPATCH_FLOATING_TYPES(face_vertices.scalar_type(), "forward_rasterize_cuda1", ([&] {
+       forward_rasterize_cuda_kernel<scalar_t><<<blocks_1, threads>>>(
+         face_vertices.data<scalar_t>(),
+         depth_buffer.data<scalar_t>(),
+@@ -252,7 +252,7 @@ std::vector<at::Tensor> forward_rasterize_cuda(
+       }));
+ 
+     // better to do it twice  (or there will be balck spots in the rendering)
+-    AT_DISPATCH_FLOATING_TYPES(face_vertices.type(), "forward_rasterize_cuda2", ([&] {
++    AT_DISPATCH_FLOATING_TYPES(face_vertices.scalar_type(), "forward_rasterize_cuda2", ([&] {
+         forward_rasterize_cuda_kernel<scalar_t><<<blocks_1, threads>>>(
+         face_vertices.data<scalar_t>(),
+         depth_buffer.data<scalar_t>(),
+@@ -286,7 +286,7 @@ std::vector<at::Tensor> forward_rasterize_colors_cuda(
+     const dim3 blocks_1 ((batch_size * ntri - 1) / threads +1);
+     //initial 
+ 
+-    AT_DISPATCH_FLOATING_TYPES(face_vertices.type(), "forward_rasterize_colors_cuda", ([&] {
++    AT_DISPATCH_FLOATING_TYPES(face_vertices.scalar_type(), "forward_rasterize_colors_cuda", ([&] {
+       forward_rasterize_colors_cuda_kernel<scalar_t><<<blocks_1, threads>>>(
+         face_vertices.data<scalar_t>(),
+         face_colors.data<scalar_t>(),
+@@ -297,7 +297,7 @@ std::vector<at::Tensor> forward_rasterize_colors_cuda(
+         ntri);
+       }));
+     // better to do it twice 
+-    // AT_DISPATCH_FLOATING_TYPES(face_vertices.type(), "forward_rasterize_colors_cuda", ([&] {
++    // AT_DISPATCH_FLOATING_TYPES(face_vertices.scalar_type(), "forward_rasterize_colors_cuda", ([&] {
+     //     forward_rasterize_colors_cuda_kernel<scalar_t><<<blocks_1, threads>>>(
+     //       face_vertices.data<scalar_t>(),
+     //       face_colors.data<scalar_t>(),
+diff --git a/decalib/utils/renderer.py b/decalib/utils/renderer.py
+index 6762c2b..d3815e9 100755
+--- a/decalib/utils/renderer.py
++++ b/decalib/utils/renderer.py
+@@ -35,11 +35,16 @@ def set_rasterizer(type = 'pytorch3d'):
+         # ref: https://pytorch.org/tutorials/advanced/cpp_extension.html
+         from torch.utils.cpp_extension import load, CUDA_HOME
+         curr_dir = os.path.dirname(__file__)
+-        standard_rasterize_cuda = \
+-            load(name='standard_rasterize_cuda', 
+-                sources=[f'{curr_dir}/rasterizer/standard_rasterize_cuda.cpp', f'{curr_dir}/rasterizer/standard_rasterize_cuda_kernel.cu'], 
+-                extra_cuda_cflags = ['-std=c++14', '-ccbin=$$(which gcc-7)']) # cuda10.2 is not compatible with gcc9. Specify gcc 7 
+-        from standard_rasterize_cuda import standard_rasterize
++        standard_rasterize_cuda = load(
++            name='standard_rasterize_cuda',
++            sources=[
++                f'{curr_dir}/rasterizer/standard_rasterize_cuda.cpp',
++                f'{curr_dir}/rasterizer/standard_rasterize_cuda_kernel.cu'
++            ],
++            extra_cuda_cflags=['-std=c++20'],
++            verbose=True
++        )
++        standard_rasterize = standard_rasterize_cuda.standard_rasterize
+         # If JIT does not work, try manually installation first
+         # 1. see instruction here: pixielib/utils/rasterizer/INSTALL.md
+         # 2. add this: "from .rasterizer.standard_rasterize_cuda import standard_rasterize" here
+diff --git a/demos/demo_reconstruct.py b/demos/demo_reconstruct.py
+index 12eec79..f56e99f 100755
+--- a/demos/demo_reconstruct.py
++++ b/demos/demo_reconstruct.py
+@@ -1,3 +1,7 @@
++import inspect
++if not hasattr(inspect, 'getargspec'):
++    inspect.getargspec = inspect.getfullargspec
++
+ # -*- coding: utf-8 -*-
+ #
+ # Max-Planck-Gesellschaft zur Förderung der Wissenschaften e.V. (MPG) is
